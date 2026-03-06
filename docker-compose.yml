@@ -1,0 +1,9 @@
+services:
+  rpa-challenge:
+    image: doc9cloud/rpa-challenge:latest
+    container_name: rpa-challenge
+    platform: linux/amd64
+    ports:
+      - "3000:3000"
+      - "3001:3001"
+    restart: unless-stopped
