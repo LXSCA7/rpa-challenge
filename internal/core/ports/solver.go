@@ -1,6 +1,6 @@
 package ports
 
 type ChallengeSolver interface {
-	Solve() (string, error)
+	Solve() (string, string, error)
 	GetName() string
 }

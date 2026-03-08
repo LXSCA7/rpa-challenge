@@ -55,14 +55,14 @@ func (h *HardChallengeSolverAdapter) GetName() string {
 	return "Hard"
 }
 
-func (h *HardChallengeSolverAdapter) Solve() (string, error) {
+func (h *HardChallengeSolverAdapter) Solve() (string, string, error) {
 	if err := h.loginStep1(); err != nil {
-		return "", err
+		return "", "", err
 	}
 
 	resp, err := h.client.Get(result.Redirect)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 
 	body, err := io.ReadAll(resp.Body)
@@ -73,16 +73,24 @@ func (h *HardChallengeSolverAdapter) Solve() (string, error) {
 
 	htmlContent := string(body)
 
-	re := regexp.MustCompile(`(?i)<strong>Token:</strong>\s*<code>(.*?)</code>`)
-	matches := re.FindStringSubmatch(htmlContent)
+	reToken := regexp.MustCompile(`(?i)<strong>Token:</strong>\s*<code>(.*?)</code>`)
+	matchesToken := reToken.FindStringSubmatch(htmlContent)
 
-	if len(matches) < 2 {
-		return "", fmt.Errorf("falha ao extrair o token do HTML final")
+	reTime := regexp.MustCompile(`(?i)<strong>Tempo total:</strong>\s*<code>(.*?)</code>`)
+	matchesTime := reTime.FindStringSubmatch(htmlContent)
+
+	if len(matchesToken) < 2 {
+		return "", "", fmt.Errorf("falha ao extrair o token do HTML final")
 	}
 
-	finalToken := matches[1]
+	finalToken := matchesToken[1]
 
-	return finalToken, nil
+	totalTime := "N/A"
+	if len(matchesTime) >= 2 {
+		totalTime = matchesTime[1]
+	}
+
+	return finalToken, totalTime, nil
 }
 
 func (h *HardChallengeSolverAdapter) loginStep1() error {

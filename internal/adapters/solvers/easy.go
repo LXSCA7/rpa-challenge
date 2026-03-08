@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strconv"
 
 	"github.com/LXSCA7/rpa-challenge/internal/core/ports"
 )
@@ -29,7 +30,7 @@ func NewEasyHttpAdapter(client *http.Client, url, user, pass string) *EasyChalle
 
 func (e *EasyChallengeSolverAdapter) GetName() string { return "Nível Fácil (HTTP)" }
 
-func (e *EasyChallengeSolverAdapter) Solve() (string, error) {
+func (e *EasyChallengeSolverAdapter) Solve() (string, string, error) {
 	var payload struct {
 		Username string `json:"username"`
 		Password string `json:"password"`
@@ -44,20 +45,23 @@ func (e *EasyChallengeSolverAdapter) Solve() (string, error) {
 
 	resp, err := e.client.Do(req)
 	if err != nil {
-		return "", fmt.Errorf("falha no request: %w", err)
+		return "", "", fmt.Errorf("falha no request: %w", err)
 	}
 	defer resp.Body.Close()
 
 	var result struct {
-		Success bool   `json:"success"`
-		Token   string `json:"token"`
-		Message string `json:"message"`
+		Success   bool   `json:"success"`
+		Token     string `json:"token"`
+		Message   string `json:"message"`
+		ElapsedMs int    `json:"elapsed_ms"`
 	}
 	json.NewDecoder(resp.Body).Decode(&result)
 
 	if !result.Success {
-		return "", fmt.Errorf("falha no login: %s", result.Message)
+		return "", "", fmt.Errorf("falha no login: %s", result.Message)
 	}
 
-	return result.Token, nil
+	timeElapsed := strconv.Itoa(result.ElapsedMs)
+
+	return result.Token, timeElapsed, nil
 }
