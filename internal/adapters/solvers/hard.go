@@ -113,7 +113,7 @@ func (h *HardChallengeSolverAdapter) loginStep1() error {
 
 func (h *HardChallengeSolverAdapter) generateChallenge() Payload {
 	timestamp := strconv.FormatInt(time.Now().UnixMilli(), 10)
-	nonce := fmt.Sprintf("%x", rand.Int63())[:16]
+	nonce := fmt.Sprintf("%016x", rand.Int63())
 	hash := sha256.Sum256([]byte(timestamp + nonce + secret))
 	challenge := fmt.Sprintf("%x", hash)
 
