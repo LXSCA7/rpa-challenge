@@ -62,9 +62,24 @@ func main() {
 		panic(err)
 	}
 
+	extremeClient, err := createMTLSClient("./client.pfx", "test123", "./ca.crt")
+	if err != nil {
+		panic(err)
+	}
+	_ = extremeClient
+
 	challenges := []ports.ChallengeSolver{
 		solvers.NewEasyHttpAdapter(client, "https://localhost:3000/api/easy/login", "admin", "rpa@2026!"),
 		solvers.NewHardHttpAdapter(hardClient, "https://localhost:3000/api/hard/login", "operator", "cert#Secure2026"),
+		solvers.NewExtremeHttpAdapter(
+			extremeClient,
+			"https://localhost:3000/api/extreme/init",
+			"wss://localhost:3000/ws",
+			"https://localhost:3000/api/extreme/verify-token",
+			"https://localhost:3000/api/extreme/complete",
+			"root",
+			"h4ck3r@Pr00f!",
+		),
 	}
 
 	fmt.Println("doc9 rpa challenge")
