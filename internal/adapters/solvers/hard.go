@@ -59,7 +59,7 @@ func (h *HardChallengeSolverAdapter) Solve() (string, string, error) {
 	if err := h.loginStep1(); err != nil {
 		return "", "", err
 	}
-
+	fmt.Printf("  auth token redirect: %s\n", result.AuthToken)
 	resp, err := h.client.Get(result.Redirect)
 	if err != nil {
 		return "", "", err
