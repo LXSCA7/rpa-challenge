@@ -86,6 +86,7 @@ func main() {
 	fmt.Println("---------------------------------------")
 
 	for _, s := range challenges {
+		fmt.Println(s.GetName())
 		start := time.Now()
 		token, timeElapsed, err := s.Solve()
 		elapsed := time.Since(start)
@@ -95,6 +96,6 @@ func main() {
 			continue
 		}
 
-		fmt.Printf("%s\n  Token: %s\n  time (go): %v\n  time (page): %s\n\n", s.GetName(), token, elapsed, timeElapsed)
+		fmt.Printf("  Token: %s\n  time (go): %v\n  time (page): %s\n\n", token, elapsed, timeElapsed)
 	}
 }
