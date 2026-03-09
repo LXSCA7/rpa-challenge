@@ -8,8 +8,19 @@ Apliquei arquitetura hexagonal para facilitar a criação dos solvers, de modo q
 
 ## Como rodar:
 
-1. Extraia os certificados, como é pedido no README original:
+> Certifique-se de ter docker compose & go v1.25.5+ instalados
 
+Caso prefira e possua o Makefile, pode rodar com:
+```bash
+make solve
+```
+
+1. Inicialize o container:
+```zsh
+docker compose up -d
+```
+
+2. Extraia os certificados, como é pedido no README original:
 ```bash
 docker cp rpa-challenge:/app/certs/client.pfx .
 docker cp rpa-challenge:/app/certs/ca.crt .
@@ -17,10 +28,6 @@ docker cp rpa-challenge:/app/certs/ca.crt .
 
 > Senha do PFX: `test123`
 
-2. Inicialize o container:
-```zsh
-docker compose up -d
-```
 
 3. Inicie o bot:
 ```zsh
@@ -386,13 +393,144 @@ func createMTLSClient(pfxPath, pfxPassword, caPath string) (*http.Client, error)
 
 ```
 
-Na etapa final, identifiquei um comportamento interessante: o auth_token recebido via JSON na porta 3000 serve apenas como um ticket de redirecionamento. O Token de Conclusão real é gerado pelo servidor da porta 3001 após a validação do certificado digital.
+Na etapa final, identifiquei um comportamento interessante, o auth_token recebido por JSON na porta 3000 serve apenas como um ticket de redirecionamento, o token de conclusão real do desafio é gerado pelo servidor da porta 3001 apenas após a validação do certificado digital mTLS.
 
-Para capturar esse token, não pude confiar apenas no result.AuthToken, nem no Redirect URL, já que o token exibido na página final sofre um mascaramento visual. A solução foi realizar uma leitura bruta do buffer de resposta e aplicar um Regex para extrair a string hexadecimal de 64 caracteres presente no html.
+Vendo o html de sucesso retornado, notei que o sistema renderiza o token final de forma intencionalmente truncada com reticências. Como o hash completo não é exposto em headers, cookies ou código fonte, concluí que o objetivo da avaliação neste nível era extrair exatamente a informação visual apresentada na tela para o usuário final.
 
-Clique [aqui](./internal/adapters/solvers/hard.go) para ver a solução completa do desafio hard
+Para capturar esse token e o tempo de execução, realizei uma leitura bruta do buffer de resposta HTML e apliquei regex para extrair os dados das tags.
 
+Clique [aqui](./internal/adapters/solvers/hard.go) para ver a solução completa do desafio Hard.
 
 ## Desafio Extremo:
 
----
+Iniciei abrindo a página no browser, apertando F12 para inspecionar a página e entender a lógica de reequisições, percebi que:
+
+1. Inicia enviando um POST https://localhost:3000/api/extreme/init, com body vazio, o retorno é algo como:
+```json
+{
+    "success":true,
+    "session_id":"c3b93d96-d141-4975-9285-688d67c4e99c",
+    "ws_ticket":"81fb9e3016b6e688ee80dafff58c3d36743f7de60f00c400",
+    "message":"Sessão iniciada. Conecte-se ao WebSocket com o ticket fornecido."
+}
+```
+
+Então, para ter certeza de que o endpoint não precisava de cookies específicos ou algo do tipo, fiz um curl:
+```zsh
+curl -k -X POST https://localhost:3000/api/extreme/init/
+```
+```json
+{"success":true,"session_id":"afcf7311-f194-44bc-8871-9df23f322ff3","ws_ticket":"bffad998d7c6403e08b1977815cab393a540940b4aaa7fe6","message":"Sessão iniciada. Conecte-se ao WebSocket com o ticket fornecido."}
+```
+
+Com isso entendido, preparei o meu solver para realizar a primeira requisição:
+```go
+req, _ := http.NewRequest("POST", e.baseURL, nil)
+
+resp, err := e.client.Do(req)
+if err != nil {
+    return "", "", err
+}
+defer resp.Body.Close()
+
+var initResponse InitResponse
+err = json.NewDecoder(resp.Body).Decode(&initResponse)
+if err != nil {
+    return "", "", err
+}
+
+u, _ := url.Parse(e.baseURL)
+for _, c := range e.client.Jar.Cookies(u) {
+    fmt.Println(c)
+}
+
+return initResponse.SessionId, initResponse.Message, nil
+```
+
+2. Agora, parti para entender a conexão com os websockets, abri a página, tentei ler o script, mas estava ofuscado.
+
+Como o código estava ofuscado com alguma ferramenta parecida com o javascript-obfuscator, percebi que tentar ler e desofuscar aquilo seria perda de tempo. Fui pelo caminho mais simples, abri a aba Network do navegador, filtrei por WS e inspecionei as mensagens trocadas logo após a conexão inicial.
+
+```json
+{"type":"pow_challenge","prefix":"ed917cfe1ee50074","difficulty":5,"message":"Encontre um nonce (string) tal que SHA256(prefix + nonce) comece com 00000 (5 zeros). Envie como JSON: {\"nonce\": \"seu_nonce\"}"}
+```
+
+Em vez de deixar o navegador processando isso em JavaScript até travar a página, implementei o brute force do algoritmo SHA-256 direto no Go:
+
+```go
+func solvePoW(difficult int, prefix string) string {
+	target := strings.Repeat("0", difficult)
+	var nonce int64 = 0
+
+	for {
+		nonceStr := strconv.FormatInt(nonce, 10)
+
+		data := prefix + nonceStr
+		hash := sha256.Sum256([]byte(data))
+		hashHex := hex.EncodeToString(hash[:])
+
+		if strings.HasPrefix(hashHex, target) {
+			return nonceStr
+		}
+
+		nonce++
+	}
+}
+```
+
+Enviando a resposta pelo WebSocket com o nonce correto, o servidor me retornou um intermediate_token. O passo seguinte foi fazer um POST na rota /api/extreme/verify-token passando esse token junto com o session_id.
+
+O servidor me respondeu com um payload criptografado com AES-256-CBC, avisando que a chave para decriptar seria o SHA-256 do session_id concatenado com a string extreme_secret_key. O resultado dessa decriptação seria um OTP necessário para o login final.
+
+Foi aqui que encontrei meu maior problema no desafio, o payload final possuía um JSON embutido. Dessa forma, precisei converter o json, ai sim enviar o otp.
+
+
+```go
+func decrypt(payload string, key []byte) (string, error) {
+	parts := strings.Split(payload, ":")
+	if len(parts) != 2 {
+		return "", fmt.Errorf("invalid payload")
+	}
+
+	iv, err := hex.DecodeString(parts[0])
+	if err != nil {
+		return "", err
+	}
+	ciphertext, err := hex.DecodeString(parts[1])
+	if err != nil {
+		return "", err
+	}
+
+	block, err := aes.NewCipher(key)
+	if err != nil {
+		return "", err
+	}
+
+	mode := cipher.NewCBCDecrypter(block, iv)
+	mode.CryptBlocks(ciphertext, ciphertext)
+
+	paddingLen := int(ciphertext[len(ciphertext)-1])
+	if paddingLen < 1 || paddingLen > aes.BlockSize {
+		return "", fmt.Errorf("padding PKCS7 invalid")
+	}
+
+	for i := len(ciphertext) - paddingLen; i < len(ciphertext); i++ {
+		if int(ciphertext[i]) != paddingLen {
+			return "", fmt.Errorf("padding PKCS7 invalid")
+		}
+	}
+
+	plaintext := ciphertext[:len(ciphertext)-paddingLen]
+
+	var decryptedJSON struct {
+		Otp  string `json:"otp"`
+		Hint string `json:"hint"`
+	}
+	if err := json.Unmarshal([]byte(plaintext), &decryptedJSON); err != nil {
+		return "", err
+	}
+	return decryptedJSON.Otp, nil
+}
+```
+
+Agora, tendo o OTP, pude fazer a requisição final, clique [aqui](./internal/adapters/solvers/extreme.go) para ver a solução completa do desafio extreme.
